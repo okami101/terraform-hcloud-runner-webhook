@@ -10,8 +10,13 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.0",
     "ruff>=0.17.0",
+    "types-pyyaml>=6.0.12.20260906",
 ]
 
 [tool.ruff]
 line-length = 120
+
+[tool.mypy]
+strict = true
