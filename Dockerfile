@@ -1,23 +1,25 @@
-FROM python:3.14-alpine
+FROM python:3.14-alpine AS builder
 
-ENV TERRAFORM_VERSION=1.15.0
+COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /bin/uv
 
-RUN apk add --no-cache ca-certificates unzip wget \
-  && update-ca-certificates \
-  && wget https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip \
-  && unzip terraform_${TERRAFORM_VERSION}_linux_amd64.zip \
-  && mv terraform /usr/local/bin/terraform \
-  && rm terraform_${TERRAFORM_VERSION}_linux_amd64.zip \
-  && pip install --no-cache-dir flask
-
-COPY server.py /app/server.py
-COPY terraform/*.tf /app/terraform/
-COPY terraform/*.lock.hcl /app/terraform/
-
-WORKDIR /app/terraform
-RUN terraform init
+ENV UV_COMPILE_BYTECODE=1 \
+  UV_LINK_MODE=copy \
+  UV_NO_DEV=1
 
 WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-install-project
+
+FROM python:3.14-alpine
+
+ENV PYTHONUNBUFFERED=1 \
+  PATH="/app/.venv/bin:$PATH"
+
+WORKDIR /app
+
+COPY --from=builder /app/.venv /app/.venv
+COPY server.py ./
 
 EXPOSE 8080
 CMD ["python3", "server.py"]
