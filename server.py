@@ -89,7 +89,7 @@ def runner_user_data(runner: Runner) -> str:
                     "GITEA_INSTANCE_URL": GITEA_INSTANCE_URL,
                     "GITEA_RUNNER_REGISTRATION_TOKEN": GITEA_RUNNER_REGISTRATION_TOKEN,
                 },
-                "image": "gitea/runner:5",
+                "image": "gitea/runner:6",
                 "restart": "always",
                 "ports": [f"{ACT_CACHE_PORT}:{ACT_CACHE_PORT}"],
                 "volumes": [
