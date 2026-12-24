@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE_NAME: terraform-hcloud-runner-webhook
+  IMAGE_NAME: hcloud-runner-webhook
 
 jobs:
   build:

@@ -56,6 +56,9 @@ SSH_KEYS = [
 ]
 GITEA_INSTANCE_URL = os.environ["GITEA_INSTANCE_URL"]
 GITEA_RUNNER_REGISTRATION_TOKEN = os.environ["GITEA_RUNNER_REGISTRATION_TOKEN"]
+WEBHOOK_TOKEN = os.environ["WEBHOOK_TOKEN"]
+if not WEBHOOK_TOKEN:
+    raise ValueError("WEBHOOK_TOKEN must not be empty")
 BUILDKIT_VERSION = os.environ.get("BUILDKIT_VERSION", "v0.28.0")
 RUNNER_CAPACITY = int(os.environ.get("RUNNER_CAPACITY", "3"))
 RUNNER_TIMEOUT = os.environ.get("RUNNER_TIMEOUT", "6h")
@@ -64,7 +67,8 @@ RUNNERS = [Runner(**item) for item in json.loads(os.environ.get("RUNNERS", "[]")
 BUILDX_SERVERS = [ServerSpec(**item) for item in json.loads(os.environ.get("BUILDX_SERVERS", "[]"))]
 
 client = Client(token=os.environ["HCLOUD_TOKEN"])
-app = Flask(__name__)
+# No cookies or sessions: webhook requests are authenticated by HMAC signature, so CSRF does not apply
+app = Flask(__name__)  # NOSONAR(S4502)
 lock = threading.Lock()
 
 
@@ -76,7 +80,8 @@ def runner_user_data(runner: Runner) -> str:
     config: dict[str, Any] = {
         "log": {"level": "info"},
         "runner": {"capacity": RUNNER_CAPACITY, "timeout": RUNNER_TIMEOUT},
-        "cache": {"host": "172.17.0.1", "port": ACT_CACHE_PORT},
+        # Default Docker bridge gateway, reachable from job containers
+        "cache": {"host": "172.17.0.1", "port": ACT_CACHE_PORT},  # NOSONAR(S1313)
         "container": {
             "options": " ".join(f"--add-host={host.server_name}:{host.private_ipv4}" for host in BUILDX_SERVERS)
         },
@@ -222,7 +227,7 @@ def apply() -> None:
 def destroy() -> None:
     label_selector = ",".join(f"{key}={value}" for key, value in LABELS.items())
     servers = {server.id: server for server in client.servers.get_all(label_selector=label_selector)}
-    # Also catch configured servers created without labels (e.g. by the former Terraform setup)
+    # Also catch configured servers created without labels
     for spec in [*RUNNERS, *BUILDX_SERVERS]:
         server = client.servers.get_by_name(spec.server_name)
         if server:
@@ -245,15 +250,17 @@ def run_in_background(name: str, fn: Callable[[], None]) -> None:
     threading.Thread(target=target, daemon=True).start()
 
 
+def has_valid_signature() -> bool:
+    signature_received = request.headers.get("X-Gitea-Signature", "")
+    signature_calculated = hmac.new(
+        key=WEBHOOK_TOKEN.encode(), msg=request.get_data(), digestmod=hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(signature_received, signature_calculated)
+
+
 @app.route("/webhook", methods=["POST"])
 def webhook() -> ResponseReturnValue:
-    webhook_token = os.environ.get("WEBHOOK_TOKEN", "changeme")
-    signature_received = request.headers.get("X-Gitea-Signature", "")
-    body_bytes = request.get_data()
-
-    signature_calculated = hmac.new(key=webhook_token.encode(), msg=body_bytes, digestmod=hashlib.sha256).hexdigest()
-
-    if not hmac.compare_digest(signature_received, signature_calculated):
+    if not has_valid_signature():
         return jsonify({"message": "Invalid key"}), 403
 
     run_in_background("apply", apply)
@@ -262,6 +269,9 @@ def webhook() -> ResponseReturnValue:
 
 @app.route("/webhook", methods=["DELETE"])
 def destroy_webhook() -> ResponseReturnValue:
+    if not has_valid_signature():
+        return jsonify({"message": "Invalid key"}), 403
+
     run_in_background("destroy", destroy)
     return jsonify({"status": "destroying..."})
 
@@ -272,4 +282,5 @@ def health() -> ResponseReturnValue:
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8080)
+    # Must listen on all interfaces to be reachable from outside the container
+    app.run(host="0.0.0.0", port=8080)  # NOSONAR(S8392)
